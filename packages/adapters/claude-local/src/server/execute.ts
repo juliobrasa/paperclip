@@ -93,7 +93,16 @@ function resolveClaudeBillingType(env: Record<string, string>): "api" | "subscri
 async function buildClaudeRuntimeConfig(input: ClaudeExecutionInput): Promise<ClaudeRuntimeConfig> {
   const { runId, agent, config, context, authToken } = input;
 
-  const command = asString(config.command, "claude");
+  const commandExplicit = asString(config.command, "");
+  const configHostIp = asString(config.hostIp, "");
+  const command = commandExplicit ||
+    (configHostIp ? ("ssh -o ConnectTimeout=15 -o StrictHostKeyChecking=no root@" + configHostIp + " claude") : "");
+  if (!command) {
+    throw new Error(
+      "UnresolvableAgentError: agent \"" + agent.name + "\" (" + agent.id + ") has no routing configured; " +
+      "set adapterConfig.command or adapterConfig.hostIp"
+    );
+  }
   const workspaceContext = parseObject(context.paperclipWorkspace);
   const workspaceCwd = asString(workspaceContext.cwd, "");
   const workspaceSource = asString(workspaceContext.source, "");
@@ -306,7 +315,7 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
   const effort = asString(config.effort, "");
   const chrome = asBoolean(config.chrome, false);
   const maxTurns = asNumber(config.maxTurnsPerRun, 0);
-  const dangerouslySkipPermissions = asBoolean(config.dangerouslySkipPermissions, true);
+  const dangerouslySkipPermissions = asBoolean(config.dangerouslySkipPermissions, false);
   const instructionsFilePath = asString(config.instructionsFilePath, "").trim();
   const instructionsFileDir = instructionsFilePath ? `${path.dirname(instructionsFilePath)}/` : "";
   const runtimeConfig = await buildClaudeRuntimeConfig({
@@ -431,7 +440,10 @@ export async function execute(ctx: AdapterExecutionContext): Promise<AdapterExec
   ) => {
     const args = ["--print", "-", "--output-format", "stream-json", "--verbose"];
     if (resumeSessionId) args.push("--resume", resumeSessionId);
-    if (dangerouslySkipPermissions) args.push("--dangerously-skip-permissions");
+    if (dangerouslySkipPermissions) {
+      args.push("--dangerously-skip-permissions");
+      args.push("--allow-dangerously-skip-permissions");
+    }
     if (chrome) args.push("--chrome");
     // For Bedrock: only pass --model when the ID is a Bedrock-native identifier
     // (e.g. "us.anthropic.*" or ARN). Anthropic-style IDs like "claude-opus-4-6" are invalid
